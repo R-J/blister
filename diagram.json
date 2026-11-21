@@ -1,0 +1,43 @@
+{
+  "version": 1,
+  "author": "Robin",
+  "editor": "wokwi",
+  "parts": [
+    {
+      "type": "board-esp32-s3-devkitc-1",
+      "id": "esp",
+      "top": 0,
+      "left": 0,
+      "attrs": { "env": "micropython-20260406-v1.28.0", "flashSize": "8" }
+    },
+    {
+      "type": "board-epaper-2in9",
+      "id": "epd1",
+      "top": -34.98333740234375,
+      "left": -146.83333333333334,
+      "attrs": {}
+    },
+    {
+      "type": "wokwi-pushbutton",
+      "id": "btn1",
+      "top": 120,
+      "left": -180,
+      "attrs": { "color": "green", "label": "PILL" }
+    }
+  ],
+  "connections": [
+    [ "esp:TX", "$serialMonitor:RX", "", [] ],
+    [ "esp:RX", "$serialMonitor:TX", "", [] ],
+    [ "epd1:VCC", "esp:3V3.1", "red", [ "h0" ] ],
+    [ "epd1:GND", "esp:GND.1", "black", [ "h0" ] ],
+    [ "epd1:DIN", "esp:11", "green", [ "h0" ] ],
+    [ "epd1:CLK", "esp:12", "green", [ "h0" ] ],
+    [ "epd1:CS", "esp:10", "green", [ "h0" ] ],
+    [ "epd1:DC", "esp:9", "green", [ "h0" ] ],
+    [ "esp:8", "epd1:RST", "green", [ "h0" ] ],
+    [ "epd1:BUSY", "esp:7", "green", [ "h0" ] ],
+    [ "btn1:1.l", "esp:6", "green", [ "h0" ] ],
+    [ "btn1:2.l", "esp:GND.2", "black", [ "h0" ] ]
+  ],
+  "dependencies": {}
+}
