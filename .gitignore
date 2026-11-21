@@ -1,1 +1,11 @@
 __pycache__/
+*.o
+*.a
+*.elf
+*.bin
+build/
+.build/
+.arduino/
+bin/
+test_blister
+/tmp/

@@ -1,0 +1,51 @@
+#pragma once
+#include <Arduino.h>
+#include <SPI.h>
+#include "Config.h"
+
+class Blister; // forward
+
+class DisplaySSD1680 {
+public:
+    static const uint8_t BLACK = 0;
+    static const uint8_t WHITE = 1;
+
+    DisplaySSD1680(int w = EPD_WIDTH, int h = EPD_HEIGHT);
+    void begin();
+
+    void clear();
+    void show();
+    void sleep();
+
+    void renderBlister(const Blister& b);
+    void renderWakeupTime(int hour);
+
+    // low level drawing in visible (landscape) coords
+    void setPixel(int x, int y, uint8_t color);
+    void fillRect(int x, int y, int w, int h, uint8_t color);
+    void fillRounded(int x, int y, int w, int h, int r, uint8_t color);
+    void outlineRounded(int x, int y, int w, int h, int r, uint8_t color, int t = 1);
+
+private:
+    int _width, _height;
+    int _nativeW, _nativeH;
+    int _rotation;
+    uint8_t _updateSeq;
+    bool _csPerByte;
+    uint32_t _busyTimeout;
+    bool _waitBefore;
+    bool _waitAfter;
+    bool _debug;
+
+    int _stride;
+    uint8_t* _buf;
+    SPIClass* _spi;
+    uint8_t _one[1];
+
+    void initDisplay();
+    bool waitBusy(uint32_t timeoutMs = 0);
+    void writeBytes(const uint8_t* data, size_t len);
+    void sendCmd(uint8_t cmd, const uint8_t* data = nullptr, size_t len = 0);
+    void nativeBuffer(uint8_t* out) const;
+    void drawBigChar(int x, int y, char ch, uint8_t color, int scale);
+};

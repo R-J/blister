@@ -1,0 +1,7 @@
+default_fqbn: esp32:esp32:esp32s3
+default_port: /dev/ttyUSB0
+profiles:
+  esp32s3:
+    fqbn: esp32:esp32:esp32s3
+    platforms:
+      - platform: esp32:esp32 (3.3.12)

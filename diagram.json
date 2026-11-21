@@ -8,7 +8,7 @@
       "id": "esp",
       "top": 0,
       "left": 0,
-      "attrs": { "env": "micropython-20260406-v1.28.0", "flashSize": "8" }
+      "attrs": { "flashSize": "8" }
     },
     {
       "type": "board-epaper-2in9",
