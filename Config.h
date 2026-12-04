@@ -66,3 +66,4 @@ static const int PILL_H = 14;
 static const int PILL_GAP = 2;
 static const int PILL_MARGIN = 6;
 static const int PILL_RADIUS = 3;
+static const int PILL_OUTLINE = 3; // stroke thickness for empty (outlined) pills

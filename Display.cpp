@@ -156,6 +156,39 @@ void DisplaySSD1680::outlineRounded(int x, int y, int w, int h, int r, uint8_t c
     fillRounded(x + t, y + t, w - 2*t, h - 2*t, (r > t ? r - t : 0), WHITE);
 }
 
+void DisplaySSD1680::fillCircle(int cx, int cy, int r, uint8_t color) {
+    if (r <= 0) return;
+    int rr = r * r;
+    for (int dy = -r; dy <= r; dy++) {
+        int dx = (int)__builtin_sqrtf((float)(rr - dy * dy));
+        fillRect(cx - dx, cy + dy, 2 * dx + 1, 1, color);
+    }
+}
+
+void DisplaySSD1680::outlineCircle(int cx, int cy, int r, uint8_t color, int t) {
+    if (r <= 0) return;
+    if (t < 1) t = 1;
+    int outer = r;
+    int inner = r - t;
+    int outerSq = outer * outer;
+    int innerSq = (inner > 0) ? inner * inner : -1;
+    for (int dy = -outer; dy <= outer; dy++) {
+        int y2 = dy * dy;
+        int dxOuter = (int)__builtin_sqrtf((float)(outerSq - y2));
+        int dxInner = 0;
+        if (innerSq >= 0) dxInner = (int)__builtin_sqrtf((float)(innerSq - y2));
+        // left and right ring segments
+        for (int dx = -dxOuter; dx <= -dxInner; dx++)
+            setPixel(cx + dx, cy + dy, color);
+        for (int dx = dxInner; dx <= dxOuter; dx++)
+            setPixel(cx + dx, cy + dy, color);
+        if (innerSq < 0) {
+            // t >= r: solid disk already covered by both loops overlapping
+        }
+    }
+    if (innerSq < 0) fillCircle(cx, cy, outer, color);
+}
+
 void DisplaySSD1680::nativeBuffer(uint8_t* out) const {
     int nstride = (_nativeW + 7) / 8;
     memset(out, 0xFF, nstride * _nativeH);
@@ -222,20 +255,24 @@ void DisplaySSD1680::renderBlister(const Blister& b) {
     int n = b.slots(rows, cols);
     int gap = PILL_GAP;
     int margin = PILL_MARGIN;
-    int radius = PILL_RADIUS;
     int availW = _width - 2*margin;
     int availH = _height - 2*margin;
-    int pillW = (availW - (BLISTER_COLS - 1)*gap) / BLISTER_COLS;
-    int pillH = (availH - (BLISTER_ROWS - 1)*gap) / BLISTER_ROWS;
-    int gridW = BLISTER_COLS * (pillW + gap) - gap;
-    int gridH = BLISTER_ROWS * (pillH + gap) - gap;
+    int cellW = (availW - (BLISTER_COLS - 1)*gap) / BLISTER_COLS;
+    int cellH = (availH - (BLISTER_ROWS - 1)*gap) / BLISTER_ROWS;
+    int gridW = BLISTER_COLS * (cellW + gap) - gap;
+    int gridH = BLISTER_ROWS * (cellH + gap) - gap;
     int x0 = (_width - gridW)/2;
     int y0 = (_height - gridH)/2;
+    int diam = min(cellW, cellH);
+    if (diam < 4) diam = 4;
+    int r = diam / 2;
     for (int i = 0; i < n; i++) {
-        int x = x0 + cols[i]*(pillW+gap);
-        int y = y0 + rows[i]*(pillH+gap);
-        if (b.filled[i]) fillRounded(x, y, pillW, pillH, radius, BLACK);
-        else outlineRounded(x, y, pillW, pillH, radius, BLACK);
+        int cellX = x0 + cols[i]*(cellW+gap);
+        int cellY = y0 + rows[i]*(cellH+gap);
+        int cx = cellX + cellW/2;
+        int cy = cellY + cellH/2;
+        if (b.filled[i]) fillCircle(cx, cy, r, BLACK);
+        else outlineCircle(cx, cy, r, BLACK, PILL_OUTLINE);
     }
 }
 

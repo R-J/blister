@@ -25,6 +25,8 @@ public:
     void fillRect(int x, int y, int w, int h, uint8_t color);
     void fillRounded(int x, int y, int w, int h, int r, uint8_t color);
     void outlineRounded(int x, int y, int w, int h, int r, uint8_t color, int t = 1);
+    void fillCircle(int cx, int cy, int r, uint8_t color);
+    void outlineCircle(int cx, int cy, int r, uint8_t color, int t = 1);
 
 private:
     int _width, _height;
