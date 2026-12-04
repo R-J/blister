@@ -130,7 +130,19 @@ bool DisplaySSD1680::waitBusy(uint32_t timeoutMs) {
 void DisplaySSD1680::writeBytes(const uint8_t* data, size_t len) {
     if (!_csPerByte) {
         digitalWrite(EPD_CS, LOW);
-        _spi->transfer((void*)data, len);
+        // transfer(void*) can scribble the source; copy if it might be in flash
+        if ((uintptr_t)data >= 0x3F400000 && (uintptr_t)data < 0x40000000) {
+            uint8_t* tmp = (uint8_t*)malloc(len);
+            if (tmp) {
+                memcpy(tmp, data, len);
+                _spi->transfer(tmp, len);
+                free(tmp);
+            } else {
+                _spi->transfer((void*)data, len);
+            }
+        } else {
+            _spi->transfer((void*)data, len);
+        }
         digitalWrite(EPD_CS, HIGH);
         return;
     }
@@ -255,7 +267,10 @@ void DisplaySSD1680::setRamWindow() {
 
 void DisplaySSD1680::ensurePartialLut() {
     if (_partialReady) return;
-    sendCmd(CMD_WRITE_LUT, kPartialLut, sizeof(kPartialLut));
+    // SPI.transfer(void*) may write into the buffer — LUT must live in RAM, not flash
+    uint8_t lut[sizeof(kPartialLut)];
+    memcpy(lut, kPartialLut, sizeof(kPartialLut));
+    sendCmd(CMD_WRITE_LUT, lut, sizeof(lut));
     // power on for partial (GxEPD2 _PowerOn)
     uint8_t on[] = {0xF8};
     sendCmd(CMD_DISPLAY_UPDATE_SEQ, on, 1);
