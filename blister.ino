@@ -168,7 +168,7 @@ static void runClockSetup() {
     int h = blisterState.time_hour;
     int m = blisterState.time_min;
     bool editMin = false;
-    display.renderTime(h, m, editMin, "ZEIT");
+    display.renderTime(h, m, editMin, "UHRZEIT");
     display.show(true); // partial — no flash
 
     while (true) {
@@ -180,12 +180,12 @@ static void runClockSetup() {
         if (r == 0) {
             if (!editMin) h = (h + 1) % 24;
             else m = (m + 1) % 60;
-            display.renderTime(h, m, editMin, "ZEIT");
+            display.renderTime(h, m, editMin, "UHRZEIT");
             display.show(true);
         } else if (r == 1) {
             if (!editMin) {
                 editMin = true;
-                display.renderTime(h, m, editMin, "ZEIT");
+                display.renderTime(h, m, editMin, "UHRZEIT");
                 display.show(true);
             } else {
                 blisterState.setClock(h, m);
@@ -202,7 +202,7 @@ static void runClockSetup() {
                 storage.save(blisterState);
                 Serial.printf("[setup] clock saved %02d:%02d\n", h, m);
                 // result stays on screen (the time we just saved)
-                display.renderTime(h, m, false, "ZEIT");
+                display.renderTime(h, m, false, "UHRZEIT");
                 display.show(true);
                 return;
             }
@@ -217,7 +217,7 @@ static void runAutoSetup() {
     int h = blisterState.auto_hour;
     int m = blisterState.auto_min;
     bool editMin = false;
-    display.renderTime(h, m, editMin, "AUTO");
+    display.renderTime(h, m, editMin, "UMSTELLUNG");
     display.show(true);
 
     while (true) {
@@ -229,18 +229,18 @@ static void runAutoSetup() {
         if (r == 0) {
             if (!editMin) h = (h + 1) % 24;
             else m = (m + 1) % 60;
-            display.renderTime(h, m, editMin, "AUTO");
+            display.renderTime(h, m, editMin, "UMSTELLUNG");
             display.show(true);
         } else if (r == 1) {
             if (!editMin) {
                 editMin = true;
-                display.renderTime(h, m, editMin, "AUTO");
+                display.renderTime(h, m, editMin, "UMSTELLUNG");
                 display.show(true);
             } else {
                 blisterState.setAutoTime(h, m);
                 storage.save(blisterState);
                 Serial.printf("[setup] auto saved %02d:%02d\n", h, m);
-                display.renderTime(h, m, false, "AUTO");
+                display.renderTime(h, m, false, "UMSTELLUNG");
                 display.show(true);
                 return;
             }
@@ -264,22 +264,14 @@ static void runMenu() {
             return;
         }
         if (r == 0) {
-            sel = (sel + 1) % 3;
+            sel = (sel + 1) % 2;
             display.renderMenu(sel);
             display.show(true);
         } else if (r == 1) {
             if (sel == 0) {
                 runClockSetup();
-            } else if (sel == 1) {
-                runAutoSetup();
             } else {
-                blisterState.skipDay();
-                storage.save(blisterState);
-                Serial.printf("[menu] skip day -> last_day=%d pills=%d\n",
-                              blisterState.last_day, blisterState.countFilled());
-                display.renderBlister(blisterState);
-                display.show(true);
-                return;
+                runAutoSetup();
             }
             // back to menu after sub-setup
             display.renderMenu(sel);
@@ -357,14 +349,9 @@ void setup() {
         display.seedPrevious();
     }
 
-    if (blisterState.shouldDecrement(now)) {
-        blisterState.decrement();
-        blisterState.last_day = blisterState.day(now);
-        storage.save(blisterState);
-        Serial.println("[blister] daily auto decrement");
-    }
+    bool due = blisterState.shouldDecrement(now);
 
-    // button was the wake source: short -> pill, long (>=4s) -> menu
+    // button was the wake source: short -> pill, long (>=2.5s) -> menu
     if (keyWake && !didClockSetup) {
         flushQueuedButton();
         uint32_t wakeStart = millis();
@@ -374,14 +361,30 @@ void setup() {
             delay(10);
         }
         if (still) {
+            // opening the menu still counts the new day's automatic dose
+            if (due) {
+                blisterState.decrement();
+                blisterState.last_day = blisterState.day(now);
+                storage.save(blisterState);
+                Serial.println("[blister] daily auto decrement");
+            }
             runMenu();
         } else {
+            // a short press is the pill for today; do NOT also auto-decrement
             blisterState.decrement();
+            blisterState.last_day = blisterState.day(now);
             storage.save(blisterState);
+            Serial.println("[blister] short press -> one pill");
         }
         display.renderBlister(blisterState);
         display.show(true); // partial if the previous frame is known
     } else {
+        if (due) {
+            blisterState.decrement();
+            blisterState.last_day = blisterState.day(now);
+            storage.save(blisterState);
+            Serial.println("[blister] daily auto decrement");
+        }
         display.renderBlister(blisterState);
         if (timerWake) {
             display.show(false); // daily full clean-up, user is not watching

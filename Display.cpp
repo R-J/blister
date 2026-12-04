@@ -426,12 +426,13 @@ void DisplaySSD1680::renderTime(int hour, int min, bool editMin, const char* tit
 
 void DisplaySSD1680::renderMenu(int index) {
     clear();
-    // three items, big font rows
-    const char* items[] = {"1 ZEIT", "2 AUTO", "3 TAG+"};
+    // two settings: clock time and the daily switch-over time
+    const char* items[] = {"1 UHRZEIT", "2 UMSTELLUNG"};
+    const int count = 2;
     int scale = max(1, _height / 40);
-    int rowH = 7 * scale + 6;
-    int y = (_height - 3 * rowH) / 2 + 2;
-    for (int i = 0; i < 3; i++) {
+    int rowH = 7 * scale + 8;
+    int y = (_height - count * rowH) / 2 + 2;
+    for (int i = 0; i < count; i++) {
         int tw = bigTextWidth(items[i], scale);
         int x = (_width - tw) / 2;
         drawBigText(x, y + i * rowH, items[i], BLACK, scale);
@@ -472,6 +473,10 @@ void DisplaySSD1680::drawBigChar(int x, int y, char ch, uint8_t color, int scale
         {'A', {0x7E,0x11,0x11,0x11,0x7E}},
         {'U', {0x3F,0x40,0x40,0x40,0x3F}},
         {'O', {0x3E,0x41,0x41,0x41,0x3E}},
+        {'H', {0x7F,0x08,0x08,0x08,0x7F}},
+        {'M', {0x7F,0x02,0x0C,0x02,0x7F}},
+        {'S', {0x46,0x49,0x49,0x49,0x31}},
+        {'N', {0x7F,0x04,0x08,0x10,0x7F}},
         {'+', {0x08,0x08,0x3E,0x08,0x08}},
         {'G', {0x3E,0x41,0x49,0x49,0x7A}},
         {'1', {0x00,0x42,0x7F,0x40,0x00}},
