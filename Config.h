@@ -2,27 +2,28 @@
 // Blister device configuration
 // Target: LILYGO T5 2.13" e-Paper (ESP32 + SSD1680/DEPG0213BN 122x250)
 // USB: CH9102, Board: "ESP32 Dev Module"
+#ifdef ARDUINO
 #include <Arduino.h>
-
-// --- WLAN / NTP ---
-static const char WIFI_SSID[] = "Wokwi-GUEST";
-static const char WIFI_PASSWORD[] = "";
-static const char NTP_SERVER[] = "pool.ntp.org";
-static const int  NTP_PORT = 123;
+#else
+#include <cstdint>
+#endif
 
 // --- deep sleep ---
 static const uint32_t SLEEP_DURATION_MS = 24ULL * 60 * 60 * 1000; // 24h
 static const bool     SLEEP_GPIO_WAKE = true;
 
-// --- wakeup time ---
-static const int DEFAULT_WAKEUP_HOUR = 6; // 0-23
-static const int SYNC_INTERVAL_MONTHS = 3; // 0 = every wake
+// --- default times (overridden by setup / RTC) ---
+static const int DEFAULT_WAKEUP_HOUR = 6; // auto-update hour 0-23
+static const int DEFAULT_WAKEUP_MIN  = 0;
+static const int DEFAULT_TIME_HOUR   = 12;
+static const int DEFAULT_TIME_MIN    = 0;
 
 // --- button: T5 Button 1 (GPIO39, active low, board pull-up) ---
 static const int  LONG_PRESS_MS = 2500;
 static const int  BTN_PIN = 39;
 static const bool BTN_ACTIVE_LOW = true;
 static const uint32_t POST_INTERACTION_SLEEP_MS = 5000;
+static const uint32_t MENU_IDLE_SLEEP_MS = 15000;
 
 // --- blister layout: 7x3 minus center -> 20 pills ---
 static const int PILL_COUNT = 20;

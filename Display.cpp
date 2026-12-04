@@ -27,7 +27,6 @@ DisplaySSD1680::DisplaySSD1680(int w, int h)
     _stride = (_width + 7) / 8;
     _buf = (uint8_t*)malloc(_stride * _height);
     if (_buf) memset(_buf, 0xFF, _stride * _height);
-    // Use FSPI (SPI2) on S3; Arduino SPI defaults to FSPI if we begin with custom pins
     _spi = &SPI;
 }
 
@@ -144,7 +143,6 @@ void DisplaySSD1680::fillRect(int x, int y, int w, int h, uint8_t color) {
 
 void DisplaySSD1680::fillRounded(int x, int y, int w, int h, int r, uint8_t color) {
     fillRect(x, y, w, h, color);
-    // knock out corners
     fillRect(x, y, r, r, WHITE);
     fillRect(x + w - r, y, r, r, WHITE);
     fillRect(x, y + h - r, r, r, WHITE);
@@ -168,37 +166,32 @@ void DisplaySSD1680::fillCircle(int cx, int cy, int r, uint8_t color) {
 void DisplaySSD1680::outlineCircle(int cx, int cy, int r, uint8_t color, int t) {
     if (r <= 0) return;
     if (t < 1) t = 1;
+    if (t >= r) { fillCircle(cx, cy, r, color); return; }
     int outer = r;
     int inner = r - t;
     int outerSq = outer * outer;
-    int innerSq = (inner > 0) ? inner * inner : -1;
+    int innerSq = inner * inner;
     for (int dy = -outer; dy <= outer; dy++) {
         int y2 = dy * dy;
         int dxOuter = (int)__builtin_sqrtf((float)(outerSq - y2));
-        int dxInner = 0;
-        if (innerSq >= 0) dxInner = (int)__builtin_sqrtf((float)(innerSq - y2));
-        // left and right ring segments
+        int dxInner = (innerSq >= y2) ? (int)__builtin_sqrtf((float)(innerSq - y2)) : 0;
+        if (innerSq < y2) dxInner = 0;
         for (int dx = -dxOuter; dx <= -dxInner; dx++)
             setPixel(cx + dx, cy + dy, color);
         for (int dx = dxInner; dx <= dxOuter; dx++)
             setPixel(cx + dx, cy + dy, color);
-        if (innerSq < 0) {
-            // t >= r: solid disk already covered by both loops overlapping
-        }
     }
-    if (innerSq < 0) fillCircle(cx, cy, outer, color);
 }
 
 void DisplaySSD1680::nativeBuffer(uint8_t* out) const {
     int nstride = (_nativeW + 7) / 8;
     memset(out, 0xFF, nstride * _nativeH);
-    int visibleNativeW = EPD_VISIBLE_WIDTH; // 122 of 128 controller columns
+    int visibleNativeW = EPD_VISIBLE_WIDTH;
     for (int ny = 0; ny < _nativeH; ny++) {
         int row = ny * nstride;
         for (int nx = 0; nx < _nativeW; nx++) {
             int vx, vy;
             if (_rotation == 90) {
-                // landscape: x <- native y, y <- visible native x (dead cols 122..127)
                 vx = ny;
                 vy = (visibleNativeW - 1) - nx;
             } else if (_rotation == 270) {
@@ -276,20 +269,72 @@ void DisplaySSD1680::renderBlister(const Blister& b) {
     }
 }
 
-void DisplaySSD1680::renderWakeupTime(int hour) {
+int DisplaySSD1680::bigTextWidth(const char* s, int scale) const {
+    int n = (int)strlen(s);
+    if (n <= 0) return 0;
+    return n * (5 * scale + scale) - scale;
+}
+
+void DisplaySSD1680::drawBigText(int x, int y, const char* s, uint8_t color, int scale) {
+    int charW = 5 * scale + scale;
+    for (size_t i = 0; i < strlen(s); i++) {
+        drawBigChar(x + (int)i * charW, y, s[i], color, scale);
+    }
+}
+
+void DisplaySSD1680::renderTime(int hour, int min, bool editMin, const char* title) {
     clear();
     char timeStr[6];
-    snprintf(timeStr, sizeof(timeStr), "%02d:00", hour);
+    snprintf(timeStr, sizeof(timeStr), "%02d:%02d", hour, min);
     int scale = max(1, _height / 30);
-    int charW = 5*scale + scale;
-    //int charH = 7*scale;
+    int charW = 5 * scale + scale;
     int totalW = (int)strlen(timeStr) * charW - scale;
-    int x0 = (_width - totalW)/2;
-    int y0 = (_height - 7*scale)/2;
-    for (size_t i = 0; i < strlen(timeStr); i++) {
-        int x = x0 + i*charW;
-        drawBigChar(x, y0, timeStr[i], BLACK, scale);
+    int x0 = (_width - totalW) / 2;
+    int y0 = (_height - 7 * scale) / 2 + (title ? -scale : 0);
+    drawBigText(x0, y0, timeStr, BLACK, scale);
+
+    // underline the field being edited
+    int fieldW = 2 * charW - scale; // "HH" or "MM"
+    int underlineY = y0 + 7 * scale + 2;
+    int ux = editMin ? (x0 + 3 * charW - scale) : x0;
+    // colon is at position 2: x0 + 2*charW .. +5*scale
+    fillRect(ux, underlineY, fieldW, 2, BLACK);
+
+    if (title) {
+        int tscale = max(1, _height / 50);
+        int tw = bigTextWidth(title, tscale);
+        // small labels use same big font; place above
+        int ty = 4;
+        if (ty + 7 * tscale < y0 - 2)
+            drawBigText((_width - tw) / 2, ty, title, BLACK, tscale);
     }
+}
+
+void DisplaySSD1680::renderMenu(int index) {
+    clear();
+    // three items, big font rows
+    const char* items[] = {"1 ZEIT", "2 AUTO", "3 TAG+"};
+    int scale = max(1, _height / 40);
+    int rowH = 7 * scale + 6;
+    int y = (_height - 3 * rowH) / 2 + 2;
+    for (int i = 0; i < 3; i++) {
+        int tw = bigTextWidth(items[i], scale);
+        int x = (_width - tw) / 2;
+        drawBigText(x, y + i * rowH, items[i], BLACK, scale);
+        if (i == index) {
+            // selection bar left of text
+            fillRect(x - 8, y + i * rowH, 4, 7 * scale, BLACK);
+            fillRect(x - 8, y + i * rowH + 7 * scale + 2, tw + 8, 2, BLACK);
+        }
+    }
+}
+
+void DisplaySSD1680::renderEmptyHint() {
+    clear();
+    const char* s = "LEER";
+    int scale = max(2, _height / 20);
+    int tw = bigTextWidth(s, scale);
+    drawBigText((_width - tw) / 2, (_height - 7 * scale) / 2, s, BLACK, scale);
 }
 
 void DisplaySSD1680::drawBigChar(int x, int y, char ch, uint8_t color, int scale) {
@@ -305,6 +350,21 @@ void DisplaySSD1680::drawBigChar(int x, int y, char ch, uint8_t color, int scale
         {'8', {0x36,0x49,0x49,0x49,0x36}},
         {'9', {0x06,0x49,0x49,0x29,0x1E}},
         {':', {0x00,0x36,0x36,0x00,0x00}},
+        {' ', {0x00,0x00,0x00,0x00,0x00}},
+        {'Z', {0x7F,0x08,0x08,0x08,0x7F}},
+        {'E', {0x7F,0x49,0x49,0x49,0x41}},
+        {'I', {0x00,0x41,0x7F,0x41,0x00}},
+        {'T', {0x01,0x01,0x7F,0x01,0x01}},
+        {'A', {0x7E,0x11,0x11,0x11,0x7E}},
+        {'U', {0x3F,0x40,0x40,0x40,0x3F}},
+        {'O', {0x3E,0x41,0x41,0x41,0x3E}},
+        {'+', {0x08,0x08,0x3E,0x08,0x08}},
+        {'G', {0x3E,0x41,0x49,0x49,0x7A}},
+        {'1', {0x00,0x42,0x7F,0x40,0x00}},
+        {'2', {0x42,0x61,0x51,0x49,0x46}},
+        {'3', {0x21,0x41,0x45,0x4B,0x31}},
+        {'L', {0x7F,0x40,0x40,0x40,0x40}},
+        {'R', {0x7F,0x09,0x19,0x29,0x46}},
     };
     const uint8_t* glyph = nullptr;
     for (auto &f: font) if (f.c == ch) { glyph = f.g; break; }

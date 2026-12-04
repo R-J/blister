@@ -18,7 +18,9 @@ public:
     void sleep();
 
     void renderBlister(const Blister& b);
-    void renderWakeupTime(int hour);
+    void renderTime(int hour, int min, bool editMin, const char* title);
+    void renderMenu(int index);
+    void renderEmptyHint();
 
     // low level drawing in visible (landscape) coords
     void setPixel(int x, int y, uint8_t color);
@@ -50,5 +52,7 @@ private:
     void sendCmd(uint8_t cmd, const uint8_t* data = nullptr, size_t len = 0);
     void nativeBuffer(uint8_t* out) const;
     void drawBigChar(int x, int y, char ch, uint8_t color, int scale);
+    void drawBigText(int x, int y, const char* s, uint8_t color, int scale);
+    int bigTextWidth(const char* s, int scale) const;
     void panelPower(bool on);
 };
