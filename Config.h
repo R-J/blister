@@ -19,7 +19,7 @@ static const int DEFAULT_TIME_HOUR   = 12;
 static const int DEFAULT_TIME_MIN    = 0;
 
 // --- button: T5 Button 1 (GPIO39, active low, board pull-up) ---
-static const int  LONG_PRESS_MS = 2500;
+static const int  LONG_PRESS_MS = 4000;
 static const int  BTN_PIN = 39;
 static const bool BTN_ACTIVE_LOW = true;
 static const uint32_t POST_INTERACTION_SLEEP_MS = 5000;

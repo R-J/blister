@@ -289,6 +289,12 @@ void DisplaySSD1680::writeRamPrev(const uint8_t* data, size_t len) {
     sendCmd(CMD_WRITE_RAM_PREV, data, len);
 }
 
+void DisplaySSD1680::seedPrevious() {
+    if (!_prev) return;
+    nativeBuffer(_prev);
+    _hasPrev = true;
+}
+
 void DisplaySSD1680::show(bool partial) {
     uint32_t started = millis();
     if (_waitBefore) waitBusy();
@@ -298,12 +304,16 @@ void DisplaySSD1680::show(bool partial) {
     if (!native) return;
     nativeBuffer(native);
 
+    // A differential partial update is only valid if we know the previous
+    // frame. Otherwise the controller sees "no change" and leaves the old
+    // image on the panel -> ghosting. Fall back to a clean full refresh.
+    bool usePartial = partial && _prev && _hasPrev;
+
     const char* state = "async";
-    if (partial && _prev) {
+    if (usePartial) {
         ensurePartialLut();
         // differential: previous frame in 0x26, new in 0x24
-        if (_hasPrev) writeRamPrev(_prev, nbytes);
-        else writeRamPrev(native, nbytes); // first partial: no diff
+        writeRamPrev(_prev, nbytes);
         writeRamBw(native, nbytes);
         uint8_t seq = EPD_UPDATE_SEQ_PARTIAL;
         sendCmd(CMD_DISPLAY_UPDATE_SEQ, &seq, 1);
@@ -322,6 +332,8 @@ void DisplaySSD1680::show(bool partial) {
             memcpy(_prev, native, nbytes);
             _hasPrev = true;
         }
+        // a full update reloads the OTP waveform; partial LUT must be rewritten
+        _partialReady = false;
         uint8_t seq = _updateSeq;
         sendCmd(CMD_DISPLAY_UPDATE_SEQ, &seq, 1);
         sendCmd(CMD_MASTER_ACTIVATION);
@@ -333,7 +345,7 @@ void DisplaySSD1680::show(bool partial) {
     free(native);
     if (_debug) {
         Serial.printf("[epd] show %s: %u ms (%s)\n",
-                      partial ? "partial" : "full",
+                      usePartial ? "partial" : "full",
                       (unsigned)(millis() - started), state);
     }
 }

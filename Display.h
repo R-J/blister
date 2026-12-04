@@ -15,8 +15,14 @@ public:
 
     void clear();
     // full: clean refresh (may flash). partial: fast UI update, no full-screen flash.
+    // Falls back to a full refresh automatically when no previous frame exists.
     void show(bool partial = false);
     void sleep();
+
+    // Capture the current framebuffer as the previously displayed image without
+    // touching the panel (used after wake to enable flash-free partial updates).
+    void seedPrevious();
+    bool hasPrevious() const { return _hasPrev; }
 
     // polled while waiting for BUSY so button presses are not lost
     typedef void (*BusyPollFn)();

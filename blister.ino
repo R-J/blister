@@ -15,14 +15,6 @@ static DisplaySSD1680 display(EPD_WIDTH, EPD_HEIGHT);
 static Blister blisterState;
 static Button button;
 
-static bool isKeyWake() {
-    esp_sleep_wakeup_cause_t cause = esp_sleep_get_wakeup_cause();
-    if (cause == ESP_SLEEP_WAKEUP_UNDEFINED) return false;
-    if (cause == ESP_SLEEP_WAKEUP_TIMER) return false;
-    delay(10);
-    return button.isPressed();
-}
-
 static void getNow(struct tm &out) {
     time_t now = time(nullptr);
     if (now < 1600000000) {
@@ -329,9 +321,15 @@ void setup() {
     button = Button(BTN_PIN, BTN_ACTIVE_LOW);
     flushQueuedButton();
 
+    esp_sleep_wakeup_cause_t cause = esp_sleep_get_wakeup_cause();
+    bool coldBoot  = (cause == ESP_SLEEP_WAKEUP_UNDEFINED);
+    bool timerWake = (cause == ESP_SLEEP_WAKEUP_TIMER);
+    bool keyWake   = (cause == ESP_SLEEP_WAKEUP_EXT0);
+
     storage.loadBlister(blisterState);
     applyStoredClock();
 
+    bool didClockSetup = false;
     // first boot or lost clock -> force time setup
     if (!blisterState.time_valid || time(nullptr) < 1600000000) {
         if (time(nullptr) >= 1600000000) {
@@ -342,6 +340,7 @@ void setup() {
             runClockSetup();
             blisterState.setup_mode = Blister::SETUP_NONE;
             storage.save(blisterState);
+            didClockSetup = true;
         }
     }
 
@@ -351,6 +350,13 @@ void setup() {
     persistClockFromRtc();
     if (blisterState.last_day == 0) blisterState.last_day = blisterState.day(now);
 
+    // Warm wake: the panel still shows the last frame. Capture it as the
+    // previous frame so the next update can be a flash-free partial refresh.
+    if (!coldBoot && !didClockSetup) {
+        display.renderBlister(blisterState);
+        display.seedPrevious();
+    }
+
     if (blisterState.shouldDecrement(now)) {
         blisterState.decrement();
         blisterState.last_day = blisterState.day(now);
@@ -358,8 +364,8 @@ void setup() {
         Serial.println("[blister] daily auto decrement");
     }
 
-    // button held since wake: short -> pill, long -> menu
-    if (isKeyWake()) {
+    // button was the wake source: short -> pill, long (>=4s) -> menu
+    if (keyWake && !didClockSetup) {
         flushQueuedButton();
         uint32_t wakeStart = millis();
         bool still = true;
@@ -374,11 +380,16 @@ void setup() {
             storage.save(blisterState);
         }
         display.renderBlister(blisterState);
-        display.show(); // first frame after boot: full
+        display.show(true); // partial if the previous frame is known
+    } else {
+        display.renderBlister(blisterState);
+        if (timerWake) {
+            display.show(false); // daily full clean-up, user is not watching
+        } else {
+            // partial if a valid base image exists, otherwise a full refresh
+            display.show(display.hasPrevious());
+        }
     }
-
-    display.renderBlister(blisterState);
-    display.show(); // full once to establish previous buffer
 
     runNormalMode();
 
