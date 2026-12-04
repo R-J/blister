@@ -63,15 +63,36 @@ static void persistClockFromRtc() {
     blisterState.time_valid = true;
 }
 
+// Sleep until the next "Umstellung" time so the daily dose is consumed on time.
+static uint64_t usUntilNextAuto() {
+    time_t now = time(nullptr);
+    if (now < 1600000000) return (uint64_t)SLEEP_DURATION_MS * 1000ULL;
+    struct tm t;
+    localtime_r(&now, &t);
+    int nowSec = t.tm_hour * 3600 + t.tm_min * 60 + t.tm_sec;
+    int autoSec = blisterState.auto_hour * 3600 + blisterState.auto_min * 60;
+    int diff = autoSec - nowSec;
+    bool targetToday = (diff > 0);
+    if (diff <= 0) diff += 24 * 3600;
+    // today's dose already taken -> aim for the following switch-over
+    if (targetToday && blisterState.last_day == blisterState.day(t)) {
+        diff += 24 * 3600;
+    }
+    if (diff < 5) diff = 5;
+    return (uint64_t)diff * 1000000ULL;
+}
+
 static void enterDeepSleep() {
     persistClockFromRtc();
     storage.save(blisterState);
-    Serial.printf("[power] deep sleep %u ms\n", (unsigned)SLEEP_DURATION_MS);
+    uint64_t sleepUs = usUntilNextAuto();
+    Serial.printf("[power] deep sleep %llu s\n",
+                  (unsigned long long)(sleepUs / 1000000ULL));
     display.sleep();
     if (SLEEP_GPIO_WAKE) {
         esp_sleep_enable_ext0_wakeup((gpio_num_t)BTN_PIN, 0);
     }
-    esp_sleep_enable_timer_wakeup((uint64_t)SLEEP_DURATION_MS * 1000ULL);
+    esp_sleep_enable_timer_wakeup(sleepUs);
     esp_deep_sleep_start();
 }
 
@@ -159,123 +180,81 @@ static int waitPress(uint32_t longMs, uint32_t idleMs) {
     }
 }
 
-// --- setup screens --------------------------------------------------------
+// --- settings wizard ------------------------------------------------------
 
-static void runClockSetup() {
-    Serial.println("[setup] clock HH:MM");
+// Apply HH:MM to the RTC, keeping the current date (or seeding 2026-01-01).
+static void applyClockToRtc(int h, int m) {
+    time_t now = time(nullptr);
+    struct tm t;
+    if (now < 1600000000) {
+        t = {};
+        t.tm_year = 2026 - 1900; t.tm_mon = 0; t.tm_mday = 1;
+        t.tm_isdst = 0;
+    } else {
+        localtime_r(&now, &t);
+    }
+    t.tm_hour = h; t.tm_min = m; t.tm_sec = 0;
+    time_t epoch = mktime(&t);
+    if (epoch > 0) {
+        struct timeval tv = { .tv_sec = epoch, .tv_usec = 0 };
+        settimeofday(&tv, nullptr);
+    }
+}
+
+// Long press in normal mode enters this directly (there is no menu).
+// Short press = +1 on the current field, long press = next field.
+// Order: Uhrzeit hours -> Uhrzeit minutes -> Umstellung hours -> Umstellung minutes -> save.
+static void runSettingsWizard() {
+    Serial.println("[setup] wizard");
     button.waitForRelease();
     flushQueuedButton();
-    int h = blisterState.time_hour;
-    int m = blisterState.time_min;
-    bool editMin = false;
-    display.renderTime(h, m, editMin, "UHRZEIT");
-    display.show(true); // partial — no flash
+
+    int h  = blisterState.time_hour;
+    int m  = blisterState.time_min;
+    int ah = blisterState.auto_hour;
+    int am = blisterState.auto_min;
+    int phase = 0; // 0=time h, 1=time m, 2=auto h, 3=auto m
+
+    auto render = [&]() {
+        if (phase < 2) display.renderTime(h, m, phase == 1, "UHRZEIT");
+        else           display.renderTime(ah, am, phase == 3, "UMSTELLUNG");
+        display.show(true);
+    };
+    render();
 
     while (true) {
         int r = waitPress(LONG_PRESS_MS, MENU_IDLE_SLEEP_MS);
         if (r == 2) {
-            Serial.println("[setup] clock idle timeout");
+            Serial.println("[setup] wizard idle timeout");
             return;
         }
         if (r == 0) {
-            if (!editMin) h = (h + 1) % 24;
-            else m = (m + 1) % 60;
-            display.renderTime(h, m, editMin, "UHRZEIT");
-            display.show(true);
-        } else if (r == 1) {
-            if (!editMin) {
-                editMin = true;
-                display.renderTime(h, m, editMin, "UHRZEIT");
-                display.show(true);
-            } else {
+            if (phase == 0) h = (h + 1) % 24;
+            else if (phase == 1) m = (m + 1) % 60;
+            else if (phase == 2) ah = (ah + 1) % 24;
+            else am = (am + 1) % 60;
+            render();
+        } else {
+            if (phase == 0) {
+                phase = 1;
+                render();
+            } else if (phase == 1) {
+                // commit the clock now so it persists even if auto is skipped
                 blisterState.setClock(h, m);
-                struct tm t {};
-                t.tm_year = 2026 - 1900; t.tm_mon = 0; t.tm_mday = 1;
-                t.tm_hour = h; t.tm_min = m; t.tm_sec = 0; t.tm_isdst = 0;
-                if (time(nullptr) < 1600000000) {
-                    time_t epoch = mktime(&t);
-                    if (epoch > 0) {
-                        struct timeval tv = { .tv_sec = epoch, .tv_usec = 0 };
-                        settimeofday(&tv, nullptr);
-                    }
-                }
+                applyClockToRtc(h, m);
                 storage.save(blisterState);
-                Serial.printf("[setup] clock saved %02d:%02d\n", h, m);
-                // result stays on screen (the time we just saved)
-                display.renderTime(h, m, false, "UHRZEIT");
-                display.show(true);
+                Serial.printf("[setup] time saved %02d:%02d\n", h, m);
+                phase = 2;
+                render();
+            } else if (phase == 2) {
+                phase = 3;
+                render();
+            } else {
+                blisterState.setAutoTime(ah, am);
+                storage.save(blisterState);
+                Serial.printf("[setup] auto saved %02d:%02d\n", ah, am);
                 return;
             }
-        }
-    }
-}
-
-static void runAutoSetup() {
-    Serial.println("[setup] auto time HH:MM");
-    button.waitForRelease();
-    flushQueuedButton();
-    int h = blisterState.auto_hour;
-    int m = blisterState.auto_min;
-    bool editMin = false;
-    display.renderTime(h, m, editMin, "UMSTELLUNG");
-    display.show(true);
-
-    while (true) {
-        int r = waitPress(LONG_PRESS_MS, MENU_IDLE_SLEEP_MS);
-        if (r == 2) {
-            Serial.println("[setup] auto idle timeout");
-            return;
-        }
-        if (r == 0) {
-            if (!editMin) h = (h + 1) % 24;
-            else m = (m + 1) % 60;
-            display.renderTime(h, m, editMin, "UMSTELLUNG");
-            display.show(true);
-        } else if (r == 1) {
-            if (!editMin) {
-                editMin = true;
-                display.renderTime(h, m, editMin, "UMSTELLUNG");
-                display.show(true);
-            } else {
-                blisterState.setAutoTime(h, m);
-                storage.save(blisterState);
-                Serial.printf("[setup] auto saved %02d:%02d\n", h, m);
-                display.renderTime(h, m, false, "UMSTELLUNG");
-                display.show(true);
-                return;
-            }
-        }
-    }
-}
-
-// Menu: short = next item, long = select. Idle -> exit.
-static void runMenu() {
-    Serial.println("[menu] open");
-    button.waitForRelease();
-    flushQueuedButton();
-    int sel = 0;
-    display.renderMenu(sel);
-    display.show(true);
-
-    while (true) {
-        int r = waitPress(LONG_PRESS_MS, MENU_IDLE_SLEEP_MS);
-        if (r == 2) {
-            Serial.println("[menu] idle timeout");
-            return;
-        }
-        if (r == 0) {
-            sel = (sel + 1) % 2;
-            display.renderMenu(sel);
-            display.show(true);
-        } else if (r == 1) {
-            if (sel == 0) {
-                runClockSetup();
-            } else {
-                runAutoSetup();
-            }
-            // back to menu after sub-setup
-            display.renderMenu(sel);
-            display.show(true);
         }
     }
 }
@@ -295,9 +274,9 @@ static void runNormalMode() {
             storage.save(blisterState);
             display.renderBlister(blisterState);
             display.show(true); // immediate, no flash
-        } else if (r == 1) {
-            Serial.println("[blister] long press: menu");
-            runMenu();
+        } else {
+            Serial.println("[blister] long press: settings");
+            runSettingsWizard();
             display.renderBlister(blisterState);
             display.show(true);
         }
@@ -321,38 +300,30 @@ void setup() {
     storage.loadBlister(blisterState);
     applyStoredClock();
 
-    bool didClockSetup = false;
-    // first boot or lost clock -> force time setup
-    if (!blisterState.time_valid || time(nullptr) < 1600000000) {
-        if (time(nullptr) >= 1600000000) {
-            persistClockFromRtc();
-            storage.save(blisterState);
-        } else {
-            Serial.println("[blister] clock unset -> time setup");
-            runClockSetup();
-            blisterState.setup_mode = Blister::SETUP_NONE;
-            storage.save(blisterState);
-            didClockSetup = true;
-        }
+    bool clockValid = (time(nullptr) >= 1600000000);
+
+    // Force the wizard only on a cold boot when the clock was never set.
+    // Warm wakes use the stored/RTC time; long-press changes it anytime.
+    if (coldBoot && !clockValid) {
+        Serial.println("[blister] clock unset -> settings");
+        runSettingsWizard();
+        clockValid = (time(nullptr) >= 1600000000);
+    }
+    if (clockValid) {
+        persistClockFromRtc();
+        storage.save(blisterState);
     }
 
     struct tm now;
     getNow(now);
-
-    persistClockFromRtc();
     if (blisterState.last_day == 0) blisterState.last_day = blisterState.day(now);
 
-    // Warm wake: the panel still shows the last frame. Capture it as the
-    // previous frame so the next update can be a flash-free partial refresh.
-    if (!coldBoot && !didClockSetup) {
+    if (keyWake) {
+        // Warm wake: the panel still shows the last frame; seed it so the
+        // following update is a flash-free partial refresh.
         display.renderBlister(blisterState);
         display.seedPrevious();
-    }
 
-    bool due = blisterState.shouldDecrement(now);
-
-    // button was the wake source: short -> pill, long (>=2.5s) -> menu
-    if (keyWake && !didClockSetup) {
         flushQueuedButton();
         uint32_t wakeStart = millis();
         bool still = true;
@@ -361,37 +332,28 @@ void setup() {
             delay(10);
         }
         if (still) {
-            // opening the menu still counts the new day's automatic dose
-            if (due) {
-                blisterState.decrement();
-                blisterState.last_day = blisterState.day(now);
-                storage.save(blisterState);
-                Serial.println("[blister] daily auto decrement");
-            }
-            runMenu();
+            // long press: settings only, never consume a pill
+            runSettingsWizard();
         } else {
-            // a short press is the pill for today; do NOT also auto-decrement
+            // short press: exactly one pill (this is today's dose)
             blisterState.decrement();
             blisterState.last_day = blisterState.day(now);
             storage.save(blisterState);
             Serial.println("[blister] short press -> one pill");
         }
         display.renderBlister(blisterState);
-        display.show(true); // partial if the previous frame is known
+        display.show(true);
     } else {
-        if (due) {
+        // cold boot or timer wake: automatic daily dose if due and clock valid
+        if (clockValid && blisterState.shouldDecrement(now)) {
             blisterState.decrement();
             blisterState.last_day = blisterState.day(now);
             storage.save(blisterState);
             Serial.println("[blister] daily auto decrement");
         }
         display.renderBlister(blisterState);
-        if (timerWake) {
-            display.show(false); // daily full clean-up, user is not watching
-        } else {
-            // partial if a valid base image exists, otherwise a full refresh
-            display.show(display.hasPrevious());
-        }
+        if (timerWake) display.show(false);
+        else display.show(display.hasPrevious());
     }
 
     runNormalMode();
