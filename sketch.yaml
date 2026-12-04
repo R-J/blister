@@ -1,7 +1,7 @@
-default_fqbn: esp32:esp32:esp32s3
-default_port: /dev/ttyUSB0
+default_fqbn: esp32:esp32:esp32:FlashSize=4M,PartitionScheme=huge_app,PSRAM=disabled,UploadSpeed=921600
+default_port: /dev/ttyACM0
 profiles:
-  esp32s3:
-    fqbn: esp32:esp32:esp32s3
+  lilygo_t5:
+    fqbn: esp32:esp32:esp32:FlashSize=4M,PartitionScheme=huge_app,PSRAM=disabled,UploadSpeed=921600
     platforms:
-      - platform: esp32:esp32 (3.3.12)
+      - platform: esp32:esp32 (4.0.0)

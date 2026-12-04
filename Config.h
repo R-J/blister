@@ -1,6 +1,7 @@
 #pragma once
-// Blister device configuration (ported from config.py)
-// Wokwi wiring: ESP32-S3-DevKitC-1 + 2.9" SSD1680 296x128 + button on GPIO6
+// Blister device configuration
+// Target: LILYGO T5 2.13" e-Paper (ESP32 + SSD1680/DEPG0213BN 122x250)
+// USB: CH9102, Board: "ESP32 Dev Module"
 #include <Arduino.h>
 
 // --- WLAN / NTP ---
@@ -17,9 +18,9 @@ static const bool     SLEEP_GPIO_WAKE = true;
 static const int DEFAULT_WAKEUP_HOUR = 6; // 0-23
 static const int SYNC_INTERVAL_MONTHS = 3; // 0 = every wake
 
-// --- button ---
+// --- button: T5 Button 1 (GPIO39, active low, board pull-up) ---
 static const int  LONG_PRESS_MS = 2500;
-static const int  BTN_PIN = 6;
+static const int  BTN_PIN = 39;
 static const bool BTN_ACTIVE_LOW = true;
 static const uint32_t POST_INTERACTION_SLEEP_MS = 5000;
 
@@ -30,31 +31,37 @@ static const int BLISTER_ROWS = 3;
 static const int CENTER_SKIP_ROW = 1;
 static const int CENTER_SKIP_COL = 3;
 
-// --- e-ink display (SSD1680, Wokwi board-epaper-2in9) ---
-// visible = landscape 296x128, native = portrait 128x296, rotation 90
-static const int EPD_WIDTH = 296;
-static const int EPD_HEIGHT = 128;
+// --- e-ink: SSD1680 DEPG0213BN, native portrait 128x250 (122 visible) ---
+// visible = landscape 250x122 after rotation 90
+static const int EPD_WIDTH = 250;
+static const int EPD_HEIGHT = 122;
 static const int EPD_NATIVE_WIDTH = 128;
-static const int EPD_NATIVE_HEIGHT = 296;
+static const int EPD_NATIVE_HEIGHT = 250;
+static const int EPD_VISIBLE_WIDTH = 122; // WIDTH_VISIBLE along native X
 static const int EPD_ROTATION = 90;
-static const uint8_t EPD_UPDATE_SEQ = 0xC0; // 0xC0 Wokwi, 0xF7 real HW
+static const uint8_t EPD_UPDATE_SEQ = 0xF7; // full refresh on real SSD1680
 
-static const int EPD_SPI_BUS = 1; // FSPI/SPI2 on S3
-static const int EPD_SCK  = 12;
-static const int EPD_MOSI = 11;
-static const int EPD_MISO = 13;
-static const int EPD_DC   = 9;
-static const int EPD_CS   = 10;
-static const int EPD_RST  = 8;
-static const int EPD_BUSY = 7;
+// LilyGO T5 pin map (official)
+static const int EPD_SCK  = 18;
+static const int EPD_MOSI = 23;
+static const int EPD_MISO = -1; // not connected
+static const int EPD_DC   = 17;
+static const int EPD_CS   = 5;
+static const int EPD_RST  = 16;
+static const int EPD_BUSY = 4;
+static const int EPD_PWR  = 12; // panel power enable (T5 V2.4); harmless if unused
 
-static const bool EPD_CS_PER_BYTE = true;            // Wokwi ws29v2 needs it
+static const bool EPD_CS_PER_BYTE = false;           // real HW block transfer
 static const uint32_t EPD_BUSY_TIMEOUT_MS = 15000;
-static const bool EPD_WAIT_BEFORE_UPDATE = false;
-static const bool EPD_WAIT_AFTER_UPDATE  = false;
+static const bool EPD_WAIT_BEFORE_UPDATE = true;
+static const bool EPD_WAIT_AFTER_UPDATE  = true;
 static const bool EPD_DEBUG = true;
 
-static const int PILL_W = 10; // legacy (actual size computed dynamically)
+// DEPG0213BN (GxEPD2_213_BN) uses gate count 0x0127; 250-line panels use 0x00F9
+static const uint8_t EPD_GATE_HIGH = 0x27;
+static const uint8_t EPD_GATE_LOW  = 0x01;
+
+static const int PILL_W = 10;
 static const int PILL_H = 14;
 static const int PILL_GAP = 2;
 static const int PILL_MARGIN = 6;

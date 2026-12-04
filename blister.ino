@@ -169,7 +169,7 @@ static void runNormalMode() {
 void setup() {
     Serial.begin(115200);
     delay(200);
-    Serial.printf("[blister] starting, platform: esp32s3 (C++)\n");
+    Serial.printf("[blister] starting, platform: esp32 lilygo-t5-2.13 (C++)\n");
     display.begin();
     button = Button(BTN_PIN, BTN_ACTIVE_LOW);
 

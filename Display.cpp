@@ -31,7 +31,15 @@ DisplaySSD1680::DisplaySSD1680(int w, int h)
     _spi = &SPI;
 }
 
+void DisplaySSD1680::panelPower(bool on) {
+    if (EPD_PWR < 0) return;
+    pinMode(EPD_PWR, OUTPUT);
+    digitalWrite(EPD_PWR, on ? HIGH : LOW);
+    if (on) delay(10);
+}
+
 void DisplaySSD1680::begin() {
+    panelPower(true);
     pinMode(EPD_DC, OUTPUT);
     pinMode(EPD_CS, OUTPUT);
     pinMode(EPD_RST, OUTPUT);
@@ -39,7 +47,6 @@ void DisplaySSD1680::begin() {
     digitalWrite(EPD_CS, HIGH);
     digitalWrite(EPD_RST, HIGH);
 
-    // SPI on custom pins; S3 FSPI
     SPI.begin(EPD_SCK, EPD_MISO, EPD_MOSI, EPD_CS);
     SPI.setFrequency(4000000);
     initDisplay();
@@ -53,9 +60,10 @@ void DisplaySSD1680::initDisplay() {
     waitBusy();
 
     sendCmd(CMD_SW_RESET);
+    delay(10);
     waitBusy();
 
-    uint8_t d1[] = {0x27, 0x01, 0x00};
+    uint8_t d1[] = {EPD_GATE_HIGH, EPD_GATE_LOW, 0x00};
     sendCmd(CMD_DRIVER_OUTPUT, d1, 3);
     uint8_t d2[] = {0x03};
     sendCmd(CMD_DATA_ENTRY, d2, 1);
@@ -70,6 +78,8 @@ void DisplaySSD1680::initDisplay() {
     sendCmd(CMD_BORDER_WAVEFORM, db, 1);
     uint8_t du[] = {0x00, 0x80};
     sendCmd(CMD_DISPLAY_UPDATE_CTL, du, 2);
+    uint8_t ts[] = {0x80};
+    sendCmd(0x18, ts, 1); // read built-in temperature sensor
     uint8_t px[] = {0x00};
     sendCmd(CMD_WRITE_RAM_X_PTR, px, 1);
     uint8_t py[] = {0x00, 0x00};
@@ -149,14 +159,25 @@ void DisplaySSD1680::outlineRounded(int x, int y, int w, int h, int r, uint8_t c
 void DisplaySSD1680::nativeBuffer(uint8_t* out) const {
     int nstride = (_nativeW + 7) / 8;
     memset(out, 0xFF, nstride * _nativeH);
+    int visibleNativeW = EPD_VISIBLE_WIDTH; // 122 of 128 controller columns
     for (int ny = 0; ny < _nativeH; ny++) {
         int row = ny * nstride;
         for (int nx = 0; nx < _nativeW; nx++) {
             int vx, vy;
-            if (_rotation == 90) { vx = ny; vy = _nativeW - 1 - nx; }
-            else if (_rotation == 270) { vx = _nativeH - 1 - ny; vy = nx; }
-            else if (_rotation == 180) { vx = _nativeW - 1 - nx; vy = _nativeH - 1 - ny; }
-            else { vx = nx; vy = ny; }
+            if (_rotation == 90) {
+                // landscape: x <- native y, y <- visible native x (dead cols 122..127)
+                vx = ny;
+                vy = (visibleNativeW - 1) - nx;
+            } else if (_rotation == 270) {
+                vx = _nativeH - 1 - ny;
+                vy = nx;
+            } else if (_rotation == 180) {
+                vx = _nativeW - 1 - nx;
+                vy = _nativeH - 1 - ny;
+            } else {
+                vx = nx;
+                vy = ny;
+            }
             if (vx < 0 || vx >= _width || vy < 0 || vy >= _height) continue;
             int vidx = vy * _stride + (vx >> 3);
             if (!(_buf[vidx] & (0x80 >> (vx & 7)))) {
@@ -192,6 +213,7 @@ void DisplaySSD1680::show() {
 void DisplaySSD1680::sleep() {
     uint8_t d = 0x01;
     sendCmd(CMD_DEEP_SLEEP, &d, 1);
+    panelPower(false);
 }
 
 void DisplaySSD1680::renderBlister(const Blister& b) {

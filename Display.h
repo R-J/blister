@@ -48,4 +48,5 @@ private:
     void sendCmd(uint8_t cmd, const uint8_t* data = nullptr, size_t len = 0);
     void nativeBuffer(uint8_t* out) const;
     void drawBigChar(int x, int y, char ch, uint8_t color, int scale);
+    void panelPower(bool on);
 };
