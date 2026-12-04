@@ -10,12 +10,36 @@
 #define CMD_DISPLAY_UPDATE_CTL 0x21
 #define CMD_DISPLAY_UPDATE_SEQ 0x22
 #define CMD_WRITE_RAM_BW      0x24
+#define CMD_WRITE_RAM_PREV    0x26
 #define CMD_WRITE_VCOM        0x2C
 #define CMD_BORDER_WAVEFORM   0x3C
+#define CMD_WRITE_LUT         0x32
 #define CMD_WRITE_RAM_X       0x44
 #define CMD_WRITE_RAM_Y       0x45
 #define CMD_WRITE_RAM_X_PTR   0x4E
 #define CMD_WRITE_RAM_Y_PTR   0x4F
+
+// DEPG0213BN partial LUT (GxEPD2_213_BN / TTGO DKE)
+static const uint8_t kPartialLut[] = {
+    0x0, 0x40, 0x0, 0x0, 0x0, 0x0, 0x0, 0x0, 0x0, 0x0, 0x0, 0x0,
+    0x80, 0x80, 0x0, 0x0, 0x0, 0x0, 0x0, 0x0, 0x0, 0x0, 0x0, 0x0,
+    0x40, 0x40, 0x0, 0x0, 0x0, 0x0, 0x0, 0x0, 0x0, 0x0, 0x0, 0x0,
+    0x0, 0x80, 0x0, 0x0, 0x0, 0x0, 0x0, 0x0, 0x0, 0x0, 0x0, 0x0,
+    0x0, 0x0, 0x0, 0x0, 0x0, 0x0, 0x0, 0x0, 0x0, 0x0, 0x0, 0x0,
+    0x0A, 0x0, 0x0, 0x0, 0x0, 0x0, 0x2,
+    0x1, 0x0, 0x0, 0x0, 0x0, 0x0, 0x0,
+    0x1, 0x0, 0x0, 0x0, 0x0, 0x0, 0x0,
+    0x0, 0x0, 0x0, 0x0, 0x0, 0x0, 0x0,
+    0x0, 0x0, 0x0, 0x0, 0x0, 0x0, 0x0,
+    0x0, 0x0, 0x0, 0x0, 0x0, 0x0, 0x0,
+    0x0, 0x0, 0x0, 0x0, 0x0, 0x0, 0x0,
+    0x0, 0x0, 0x0, 0x0, 0x0, 0x0, 0x0,
+    0x0, 0x0, 0x0, 0x0, 0x0, 0x0, 0x0,
+    0x0, 0x0, 0x0, 0x0, 0x0, 0x0, 0x0,
+    0x0, 0x0, 0x0, 0x0, 0x0, 0x0, 0x0,
+    0x0, 0x0, 0x0, 0x0, 0x0, 0x0, 0x0,
+    0x22, 0x22, 0x22, 0x22, 0x22, 0x22, 0x0, 0x0, 0x0,
+};
 
 DisplaySSD1680::DisplaySSD1680(int w, int h)
     : _width(w), _height(h),
@@ -27,6 +51,9 @@ DisplaySSD1680::DisplaySSD1680(int w, int h)
     _stride = (_width + 7) / 8;
     _buf = (uint8_t*)malloc(_stride * _height);
     if (_buf) memset(_buf, 0xFF, _stride * _height);
+    int nstride = (_nativeW + 7) / 8;
+    _prev = (uint8_t*)malloc(nstride * _nativeH);
+    if (_prev) memset(_prev, 0xFF, nstride * _nativeH);
     _spi = &SPI;
 }
 
@@ -94,7 +121,8 @@ bool DisplaySSD1680::waitBusy(uint32_t timeoutMs) {
             if (_debug) Serial.printf("[epd] BUSY timeout after %u ms\n", (unsigned)timeoutMs);
             return false;
         }
-        delay(10);
+        if (_busyPoll) _busyPoll();
+        delay(5);
     }
     return true;
 }
@@ -213,7 +241,40 @@ void DisplaySSD1680::nativeBuffer(uint8_t* out) const {
     }
 }
 
-void DisplaySSD1680::show() {
+void DisplaySSD1680::setRamWindow() {
+    uint8_t dx[] = {0x00, (uint8_t)((_nativeW / 8) - 1)};
+    sendCmd(CMD_WRITE_RAM_X, dx, 2);
+    int yMax = _nativeH - 1;
+    uint8_t dy[] = {0x00, 0x00, (uint8_t)(yMax & 0xFF), (uint8_t)((yMax >> 8) & 0xFF)};
+    sendCmd(CMD_WRITE_RAM_Y, dy, 4);
+    uint8_t px[] = {0x00};
+    sendCmd(CMD_WRITE_RAM_X_PTR, px, 1);
+    uint8_t py[] = {0x00, 0x00};
+    sendCmd(CMD_WRITE_RAM_Y_PTR, py, 2);
+}
+
+void DisplaySSD1680::ensurePartialLut() {
+    if (_partialReady) return;
+    sendCmd(CMD_WRITE_LUT, kPartialLut, sizeof(kPartialLut));
+    // power on for partial (GxEPD2 _PowerOn)
+    uint8_t on[] = {0xF8};
+    sendCmd(CMD_DISPLAY_UPDATE_SEQ, on, 1);
+    sendCmd(CMD_MASTER_ACTIVATION);
+    waitBusy();
+    _partialReady = true;
+}
+
+void DisplaySSD1680::writeRamBw(const uint8_t* data, size_t len) {
+    setRamWindow();
+    sendCmd(CMD_WRITE_RAM_BW, data, len);
+}
+
+void DisplaySSD1680::writeRamPrev(const uint8_t* data, size_t len) {
+    setRamWindow();
+    sendCmd(CMD_WRITE_RAM_PREV, data, len);
+}
+
+void DisplaySSD1680::show(bool partial) {
     uint32_t started = millis();
     if (_waitBefore) waitBusy();
     int nstride = (_nativeW + 7) / 8;
@@ -221,18 +282,44 @@ void DisplaySSD1680::show() {
     uint8_t* native = (uint8_t*)malloc(nbytes);
     if (!native) return;
     nativeBuffer(native);
-    sendCmd(CMD_WRITE_RAM_BW, native, nbytes);
-    free(native);
-    uint8_t seq = _updateSeq;
-    sendCmd(CMD_DISPLAY_UPDATE_SEQ, &seq, 1);
-    sendCmd(CMD_MASTER_ACTIVATION);
+
     const char* state = "async";
-    if (_waitAfter) {
-        bool ok = waitBusy();
-        state = ok ? "ok" : "BUSY timeout";
+    if (partial && _prev) {
+        ensurePartialLut();
+        // differential: previous frame in 0x26, new in 0x24
+        if (_hasPrev) writeRamPrev(_prev, nbytes);
+        else writeRamPrev(native, nbytes); // first partial: no diff
+        writeRamBw(native, nbytes);
+        uint8_t seq = EPD_UPDATE_SEQ_PARTIAL;
+        sendCmd(CMD_DISPLAY_UPDATE_SEQ, &seq, 1);
+        sendCmd(CMD_MASTER_ACTIVATION);
+        if (_waitAfter) {
+            bool ok = waitBusy();
+            state = ok ? "partial" : "BUSY timeout";
+        }
+        memcpy(_prev, native, nbytes);
+        _hasPrev = true;
+    } else {
+        // full Mode 1 — cleans ghosting; may flash once
+        writeRamBw(native, nbytes);
+        if (_prev) {
+            writeRamPrev(native, nbytes);
+            memcpy(_prev, native, nbytes);
+            _hasPrev = true;
+        }
+        uint8_t seq = _updateSeq;
+        sendCmd(CMD_DISPLAY_UPDATE_SEQ, &seq, 1);
+        sendCmd(CMD_MASTER_ACTIVATION);
+        if (_waitAfter) {
+            bool ok = waitBusy();
+            state = ok ? "full" : "BUSY timeout";
+        }
     }
+    free(native);
     if (_debug) {
-        Serial.printf("[epd] show: %u ms (%s)\n", (unsigned)(millis() - started), state);
+        Serial.printf("[epd] show %s: %u ms (%s)\n",
+                      partial ? "partial" : "full",
+                      (unsigned)(millis() - started), state);
     }
 }
 

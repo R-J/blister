@@ -85,14 +85,56 @@ static void enterDeepSleep() {
 
 // --- button helpers -------------------------------------------------------
 
+// Events captured while the e-paper is BUSY (so presses are never lost).
+static volatile int  g_queuedShort = 0;
+static volatile bool g_queuedLong  = false;
+static bool g_pollLastPressed = false;
+static uint32_t g_pollPressStart = 0;
+static bool g_pollLongFired = false;
+
+static void pollButtonDuringBusy() {
+    bool pressed = button.isPressed();
+    uint32_t now = millis();
+    if (pressed && !g_pollLastPressed) {
+        g_pollPressStart = now;
+        g_pollLongFired = false;
+    }
+    if (pressed && !g_pollLongFired && (now - g_pollPressStart) >= (uint32_t)LONG_PRESS_MS) {
+        g_queuedLong = true;
+        g_pollLongFired = true;
+    }
+    if (!pressed && g_pollLastPressed) {
+        uint32_t held = now - g_pollPressStart;
+        if (!g_pollLongFired && held > BTN_DEBOUNCE_MS && held < (uint32_t)LONG_PRESS_MS) {
+            g_queuedShort++;
+        }
+        g_pollLongFired = false;
+    }
+    g_pollLastPressed = pressed;
+}
+
+static void flushQueuedButton() {
+    g_queuedShort = 0;
+    g_queuedLong = false;
+    g_pollLastPressed = false;
+    g_pollLongFired = false;
+}
+
 // Waits for one short or long press (or idle timeout).
 // Returns: 0 = short, 1 = long, 2 = timeout.
-// longMs: hold duration for long press. idleMs: give up after this much silence.
 static int waitPress(uint32_t longMs, uint32_t idleMs) {
+    // consume presses that arrived during the previous display refresh
+    if (g_queuedLong) { flushQueuedButton(); return 1; }
+    if (g_queuedShort > 0) { flushQueuedButton(); return 0; }
+
     uint32_t idleStart = millis();
     bool holdActive = false;
     uint32_t holdStart = 0;
     while (true) {
+        // presses queued while we were not in this loop (shouldn't happen, but safe)
+        if (g_queuedLong) { flushQueuedButton(); return 1; }
+        if (g_queuedShort > 0) { flushQueuedButton(); return 0; }
+
         bool pressed = button.isPressed();
         uint32_t now = millis();
         if (pressed && !holdActive) {
@@ -104,19 +146,24 @@ static int waitPress(uint32_t longMs, uint32_t idleMs) {
             uint32_t held = now - holdStart;
             if (pressed && held >= longMs) {
                 button.waitForRelease(5000);
+                flushQueuedButton();
                 return 1;
             }
             if (!pressed) {
-                if (held < longMs) return 0;
+                if (held < longMs) {
+                    flushQueuedButton();
+                    return 0;
+                }
                 holdActive = false;
                 idleStart = now;
+                flushQueuedButton();
                 return 0;
             }
         }
         if (idleMs && (now - idleStart) >= idleMs) {
             return 2;
         }
-        delay(10);
+        delay(5);
     }
 }
 
@@ -125,11 +172,12 @@ static int waitPress(uint32_t longMs, uint32_t idleMs) {
 static void runClockSetup() {
     Serial.println("[setup] clock HH:MM");
     button.waitForRelease();
+    flushQueuedButton();
     int h = blisterState.time_hour;
     int m = blisterState.time_min;
     bool editMin = false;
     display.renderTime(h, m, editMin, "ZEIT");
-    display.show();
+    display.show(true); // partial — no flash
 
     while (true) {
         int r = waitPress(LONG_PRESS_MS, MENU_IDLE_SLEEP_MS);
@@ -138,21 +186,17 @@ static void runClockSetup() {
             return;
         }
         if (r == 0) {
-            if (!editMin) {
-                h = (h + 1) % 24;
-            } else {
-                m = (m + 1) % 60;
-            }
+            if (!editMin) h = (h + 1) % 24;
+            else m = (m + 1) % 60;
             display.renderTime(h, m, editMin, "ZEIT");
-            display.show();
+            display.show(true);
         } else if (r == 1) {
             if (!editMin) {
                 editMin = true;
                 display.renderTime(h, m, editMin, "ZEIT");
-                display.show();
+                display.show(true);
             } else {
                 blisterState.setClock(h, m);
-                // push into system clock if currently unset
                 struct tm t {};
                 t.tm_year = 2026 - 1900; t.tm_mon = 0; t.tm_mday = 1;
                 t.tm_hour = h; t.tm_min = m; t.tm_sec = 0; t.tm_isdst = 0;
@@ -165,6 +209,9 @@ static void runClockSetup() {
                 }
                 storage.save(blisterState);
                 Serial.printf("[setup] clock saved %02d:%02d\n", h, m);
+                // result stays on screen (the time we just saved)
+                display.renderTime(h, m, false, "ZEIT");
+                display.show(true);
                 return;
             }
         }
@@ -174,11 +221,12 @@ static void runClockSetup() {
 static void runAutoSetup() {
     Serial.println("[setup] auto time HH:MM");
     button.waitForRelease();
+    flushQueuedButton();
     int h = blisterState.auto_hour;
     int m = blisterState.auto_min;
     bool editMin = false;
     display.renderTime(h, m, editMin, "AUTO");
-    display.show();
+    display.show(true);
 
     while (true) {
         int r = waitPress(LONG_PRESS_MS, MENU_IDLE_SLEEP_MS);
@@ -190,16 +238,18 @@ static void runAutoSetup() {
             if (!editMin) h = (h + 1) % 24;
             else m = (m + 1) % 60;
             display.renderTime(h, m, editMin, "AUTO");
-            display.show();
+            display.show(true);
         } else if (r == 1) {
             if (!editMin) {
                 editMin = true;
                 display.renderTime(h, m, editMin, "AUTO");
-                display.show();
+                display.show(true);
             } else {
                 blisterState.setAutoTime(h, m);
                 storage.save(blisterState);
                 Serial.printf("[setup] auto saved %02d:%02d\n", h, m);
+                display.renderTime(h, m, false, "AUTO");
+                display.show(true);
                 return;
             }
         }
@@ -210,9 +260,10 @@ static void runAutoSetup() {
 static void runMenu() {
     Serial.println("[menu] open");
     button.waitForRelease();
+    flushQueuedButton();
     int sel = 0;
     display.renderMenu(sel);
-    display.show();
+    display.show(true);
 
     while (true) {
         int r = waitPress(LONG_PRESS_MS, MENU_IDLE_SLEEP_MS);
@@ -223,25 +274,24 @@ static void runMenu() {
         if (r == 0) {
             sel = (sel + 1) % 3;
             display.renderMenu(sel);
-            display.show();
+            display.show(true);
         } else if (r == 1) {
             if (sel == 0) {
                 runClockSetup();
             } else if (sel == 1) {
                 runAutoSetup();
             } else {
-                // skip one day -> empty blister, advance date
                 blisterState.skipDay();
                 storage.save(blisterState);
                 Serial.printf("[menu] skip day -> last_day=%d pills=%d\n",
                               blisterState.last_day, blisterState.countFilled());
                 display.renderBlister(blisterState);
-                display.show();
+                display.show(true);
                 return;
             }
             // back to menu after sub-setup
             display.renderMenu(sel);
-            display.show();
+            display.show(true);
         }
     }
 }
@@ -260,12 +310,12 @@ static void runNormalMode() {
             Serial.printf("[blister] short press, pills left: %d\n", blisterState.countFilled());
             storage.save(blisterState);
             display.renderBlister(blisterState);
-            display.show();
+            display.show(true); // immediate, no flash
         } else if (r == 1) {
             Serial.println("[blister] long press: menu");
             runMenu();
             display.renderBlister(blisterState);
-            display.show();
+            display.show(true);
         }
     }
 }
@@ -275,14 +325,15 @@ void setup() {
     delay(200);
     Serial.printf("[blister] starting, platform: esp32 lilygo-t5-2.13 (C++)\n");
     display.begin();
+    display.setBusyPoll(pollButtonDuringBusy);
     button = Button(BTN_PIN, BTN_ACTIVE_LOW);
+    flushQueuedButton();
 
     storage.loadBlister(blisterState);
     applyStoredClock();
 
     // first boot or lost clock -> force time setup
     if (!blisterState.time_valid || time(nullptr) < 1600000000) {
-        // if RTC already has a valid time (set previously), accept it
         if (time(nullptr) >= 1600000000) {
             persistClockFromRtc();
             storage.save(blisterState);
@@ -297,7 +348,6 @@ void setup() {
     struct tm now;
     getNow(now);
 
-    // keep stored wall-clock in sync for next cold boot
     persistClockFromRtc();
     if (blisterState.last_day == 0) blisterState.last_day = blisterState.day(now);
 
@@ -310,6 +360,7 @@ void setup() {
 
     // button held since wake: short -> pill, long -> menu
     if (isKeyWake()) {
+        flushQueuedButton();
         uint32_t wakeStart = millis();
         bool still = true;
         while ((millis() - wakeStart) < (uint32_t)LONG_PRESS_MS) {
@@ -323,17 +374,16 @@ void setup() {
             storage.save(blisterState);
         }
         display.renderBlister(blisterState);
-        display.show();
-        // fall through into normal mode for further input
+        display.show(); // first frame after boot: full
     }
 
     display.renderBlister(blisterState);
-    display.show();
+    display.show(); // full once to establish previous buffer
 
     runNormalMode();
 
     display.renderBlister(blisterState);
-    display.show();
+    display.show(true);
     enterDeepSleep();
 }
 

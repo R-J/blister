@@ -13,7 +13,7 @@ static const uint32_t SLEEP_DURATION_MS = 24ULL * 60 * 60 * 1000; // 24h
 static const bool     SLEEP_GPIO_WAKE = true;
 
 // --- default times (overridden by setup / RTC) ---
-static const int DEFAULT_WAKEUP_HOUR = 6; // auto-update hour 0-23
+static const int DEFAULT_WAKEUP_HOUR = 0; // auto-update at midnight
 static const int DEFAULT_WAKEUP_MIN  = 0;
 static const int DEFAULT_TIME_HOUR   = 12;
 static const int DEFAULT_TIME_MIN    = 0;
@@ -24,6 +24,7 @@ static const int  BTN_PIN = 39;
 static const bool BTN_ACTIVE_LOW = true;
 static const uint32_t POST_INTERACTION_SLEEP_MS = 5000;
 static const uint32_t MENU_IDLE_SLEEP_MS = 15000;
+static const uint32_t BTN_DEBOUNCE_MS = 30;
 
 // --- blister layout: 7x3 minus center -> 20 pills ---
 static const int PILL_COUNT = 20;
@@ -33,14 +34,15 @@ static const int CENTER_SKIP_ROW = 1;
 static const int CENTER_SKIP_COL = 3;
 
 // --- e-ink: SSD1680 DEPG0213BN, native portrait 128x250 (122 visible) ---
-// visible = landscape 250x122 after rotation 90
+// visible = landscape 250x122 after rotation; +180° from previous 90 → 270
 static const int EPD_WIDTH = 250;
 static const int EPD_HEIGHT = 122;
 static const int EPD_NATIVE_WIDTH = 128;
 static const int EPD_NATIVE_HEIGHT = 250;
 static const int EPD_VISIBLE_WIDTH = 122; // WIDTH_VISIBLE along native X
-static const int EPD_ROTATION = 90;
-static const uint8_t EPD_UPDATE_SEQ = 0xF7; // full refresh on real SSD1680
+static const int EPD_ROTATION = 270;
+static const uint8_t EPD_UPDATE_SEQ = 0xF7;         // full Mode 1 (occasional clean-up)
+static const uint8_t EPD_UPDATE_SEQ_PARTIAL = 0xCC; // differential partial, no white flash
 
 // LilyGO T5 pin map (official)
 static const int EPD_SCK  = 18;

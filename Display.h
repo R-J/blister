@@ -14,8 +14,13 @@ public:
     void begin();
 
     void clear();
-    void show();
+    // full: clean refresh (may flash). partial: fast UI update, no full-screen flash.
+    void show(bool partial = false);
     void sleep();
+
+    // polled while waiting for BUSY so button presses are not lost
+    typedef void (*BusyPollFn)();
+    void setBusyPoll(BusyPollFn fn) { _busyPoll = fn; }
 
     void renderBlister(const Blister& b);
     void renderTime(int hour, int min, bool editMin, const char* title);
@@ -40,11 +45,15 @@ private:
     bool _waitBefore;
     bool _waitAfter;
     bool _debug;
+    bool _partialReady = false;
+    bool _hasPrev = false;
+    uint8_t* _prev = nullptr; // previous native frame for differential partial
 
     int _stride;
     uint8_t* _buf;
     SPIClass* _spi;
     uint8_t _one[1];
+    BusyPollFn _busyPoll = nullptr;
 
     void initDisplay();
     bool waitBusy(uint32_t timeoutMs = 0);
@@ -55,4 +64,8 @@ private:
     void drawBigText(int x, int y, const char* s, uint8_t color, int scale);
     int bigTextWidth(const char* s, int scale) const;
     void panelPower(bool on);
+    void setRamWindow();
+    void ensurePartialLut();
+    void writeRamBw(const uint8_t* data, size_t len);
+    void writeRamPrev(const uint8_t* data, size_t len);
 };
